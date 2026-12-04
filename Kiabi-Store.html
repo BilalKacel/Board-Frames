@@ -454,6 +454,7 @@ var SEASON=[.095,.06,.075,.08,.08,.095,.09,.07,.095,.08,.085,.095];
 var RCOL={"Femme":"#c0567f","Homme":"#3d6fb5","Enfant":"#e0913a","Bébé":"#3fa58e","Accessoires":"#8a68c4"};
 var RPAL=["#c0567f","#3d6fb5","#e0913a","#3fa58e","#8a68c4","#6aa04f","#c4643f"];
 
+var RCODE={"Femme":"FEM","Homme":"HOM","Enfant":"ENF","Bébé":"BEB","Accessoires":"ACC","Cabines":"CAB","Caisses":"CAI"};
 function pitchOf(type,sc){return type==='rack'?0.44*sc:0.42;}
 function fixtureLen(type,nPos,nArt,sc){return Math.round((nPos*pitchOf(type,sc)+(nArt-1)*0.25+0.5)*10)/10;}
 
@@ -463,7 +464,7 @@ function makeSample(){
     rayons:[],mobilier:[],articles:[],skus:[],planogramme:[],finance:[]};
   CATALOG.forEach(function(ry){
     var L=LAYOUT[ry.r];
-    raw.rayons.push({rayon:ry.r,x:L[0],z:L[1],largeur:L[2],profondeur:L[3],echelle:L[4],tailles:ry.sizes.join('|')});
+    raw.rayons.push({rayon:ry.r,code:RCODE[ry.r],x:L[0],z:L[1],largeur:L[2],profondeur:L[3],echelle:L[4],tailles:ry.sizes.join('|')});
     var n=ry.fam.length,cols=L[2]>=14?2:1,rows=Math.ceil(n/cols);
     ry.fam.forEach(function(f,fi){
       var meuble=ry.r.slice(0,3).toUpperCase().replace('É','E')+'-'+(fi+1),pos=0,nPos=0;
@@ -493,7 +494,7 @@ function makeSample(){
       if(m<11)raw.finance.push({rayon:ry.r,mois:m+1,version:'Reel',montant:Math.round(bud*(1+B[1]+(R()-0.5)*0.08))});
     }
   });
-  SERVICES.forEach(function(s){raw.rayons.push({rayon:s[0],x:s[1],z:s[2],largeur:s[3],profondeur:s[4],service:true});});
+  SERVICES.forEach(function(s){raw.rayons.push({rayon:s[0],code:RCODE[s[0]],x:s[1],z:s[2],largeur:s[3],profondeur:s[4],service:true});});
   return raw;
 }
 
@@ -504,7 +505,7 @@ function buildDataset(raw){
   if(!raw||!raw.articles||!raw.articles.length)throw new Error('Aucun article dans le fichier.');
   var ds={store:raw.magasin||{largeur:44,profondeur:30,entree_x:14,entree_largeur:8},rayons:[],services:[],fixtures:[],articles:[],byId:{},rmap:{},fin:{},lastActual:0};
   (raw.rayons||[]).forEach(function(r){
-    var o={name:r.rayon,x:+r.x,z:+r.z,w:+r.largeur,d:+r.profondeur,sc:+r.echelle||1,sizes:r.tailles?String(r.tailles).split('|'):[],fams:[]};
+    var o={name:r.rayon,code:r.code||r.rayon,x:+r.x,z:+r.z,w:+r.largeur,d:+r.profondeur,sc:+r.echelle||1,sizes:r.tailles?String(r.tailles).split('|'):[],fams:[]};
     if(r.service)ds.services.push(o);else{ds.rayons.push(o);ds.rmap[o.name]=o;}
   });
   raw.articles.forEach(function(a){
@@ -1351,9 +1352,38 @@ function loadDataset(raw,label){
 /* recalage du libelle "tous" sur le max dynamique */
 $('price').addEventListener('input',function(e){if(+e.target.value>=+e.target.max)$('priceOut').textContent='tous';});
 
+/* ================= Pilotage par l'URL (Web Viewer Board) =================
+   ?magasin=MAG01&rayon=FEM&vue=finance&mois=202611&meuble=FEM-1&src=https://.../api/plan
+   rayon : code ou libelle du membre. vue : collection|assortiment|space|planogramme|finance.
+   mois : AAAAMM ou 1-12 (cloture du reel). src : URL JSON du contrat (proxy Board), en HTTPS.
+   Plusieurs membres separes par des virgules : le premier est retenu. */
+var URLP=new URLSearchParams(location.search);
+function firstOf(v){return v==null?'':String(v).split(',')[0].trim().replace(/^"|"$/g,'');}
+var VUES={collection:'col',col:'col',assortiment:'asso',asso:'asso',space:'space',planogramme:'plano',plano:'plano',finance:'fin',fin:'fin'};
+function applyUrlParams(){
+  var mode=VUES[norm(firstOf(URLP.get('vue')))]||null;
+  var mo=firstOf(URLP.get('mois'));
+  if(mo){var m=parseInt(mo.length>=6?mo.slice(-2):mo,10);if(m>=1&&m<=12)state.cut=Math.min(m,ds.lastActual);}
+  var rv=norm(firstOf(URLP.get('rayon')));
+  var R=rv?ds.rayons.filter(function(x){return norm(x.name)===rv||norm(x.code||'')===rv;})[0]:null;
+  var mb=firstOf(URLP.get('meuble')),fx=mb?ds.fixtures.filter(function(f){return norm(f.id)===norm(mb);})[0]:null;
+  if(fx){if(!R)R=ds.rmap[fx.rayon];if(!mode)mode='plano';}
+  if(mode&&mode!==state.mode)setMode(mode);
+  if(R)setFocus(R.name,true);
+  if(fx){state.fx=fx.id;if(state.mode==='plano'){renderPane();applyLook();frameFixture(fx);}}
+  if(state.mode==='fin'){renderFin();renderHud();rebuild();}
+}
+function sourceUrl(){
+  var src=firstOf(URLP.get('src'))||SOURCE_URL;
+  if(!src||!/^https:\/\//i.test(src))return '';
+  var q=new URLSearchParams(URLP);q.delete('src');q.delete('vue');
+  var qs=q.toString();return qs?src+(src.indexOf('?')<0?'?':'&')+qs:src;
+}
 if(initScene()){
   loadDataset(makeSample(),'Catalogue réel kiabi.com');
-  if(SOURCE_URL){fetch(SOURCE_URL,{cache:'no-store'}).then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json();}).then(function(raw){loadDataset(raw,'Board (API)');}).catch(function(err){setStatus('API Board injoignable ('+err.message+'). Données d\'exemple affichées.');});}
+  applyUrlParams();
+  var SRC=sourceUrl();
+  if(SRC){setStatus('Chargement des données Board...');fetch(SRC,{cache:'no-store'}).then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json();}).then(function(raw){loadDataset(raw,'Board (API)');applyUrlParams();setStatus('');}).catch(function(err){setStatus('API Board injoignable ('+err.message+'). Données d\'exemple affichées.');});}
 }
 })();
 </script>
